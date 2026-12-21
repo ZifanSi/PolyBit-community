@@ -110,6 +110,37 @@ async def setup(bot):              # cogs, routes on bot.http_app
 # selling something? bot.economy.hold / release / refund (escrow)
 ```
 
+### Work queue
+
+Distributed workers for your extension (render farm, compute, batch jobs) without writing a scheduler.
+Workers claim items under a lease and renew it while they run. If a worker dies, its items go back
+in line, then fail after `max_attempts`.
+
+```python
+from polybit.workqueue import WorkQueue
+
+q = WorkQueue(bot.pool, "render", lease_seconds=120, max_leased_per_owner=4)
+
+async with bot.pool.acquire() as conn, conn.transaction():   # charge and queue together
+    await bot.economy.hold(conn, user_id, price)
+    item = await q.submit(conn, user_id, {"scene": "city"}, size=2)
+
+items = await q.poll("box-1", capacity=4, running=[...])     # heartbeat + new work + what to run
+
+async with bot.pool.acquire() as conn, conn.transaction():   # settle and pay together
+    await q.complete(conn, item.id, ok=True, worker="box-1")
+    await bot.economy.release(conn, owner_id, price)
+
+await q.reap(on_failed=refund)                               # in a background loop
+```
+
+| | |
+|---|---|
+| Order | oldest first per lane; a big item holds a worker instead of starving behind small ones |
+| Fair share | `max_leased_per_owner`, `max_queued_per_owner` |
+| Safety | one item per transaction, `SKIP LOCKED`, fixed lock order: no double lease, no deadlock |
+| Privacy | worker capacity stays with the caller; the queue never stores how big your machines are |
+
 ## Dev
 
 ```sh
