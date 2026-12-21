@@ -31,6 +31,26 @@
 
 This repo is the node: bot + ledger. Rigs and the GPU market plug in as extensions.
 
+## GPU nodes
+
+The machines in the network right now: 11 nodes, 27 GPUs.
+
+| Node | GPU | GPUs |
+|---|---|---|
+| 1 | NVIDIA H100 80GB | 4 |
+| 2 | NVIDIA H100 80GB | 8 |
+| 3 | NVIDIA H200 | 4 |
+| 4 | NVIDIA RTX 6000 | 2 |
+| 5 | NVIDIA L40S | 1 |
+| 6 | NVIDIA RTX 5090 | 1 |
+| 7 | NVIDIA RTX 5090 | 1 |
+| 8 | NVIDIA RTX 5090 | 1 |
+| 9 | NVIDIA RTX 5090 | 1 |
+| 10 | NVIDIA RTX 4090 | 2 |
+| 11 | NVIDIA RTX 3090 | 2 |
+
+By model: 12× H100, 4× H200, 4× RTX 5090, 2× RTX 6000, 2× RTX 4090, 2× RTX 3090, 1× L40S.
+
 ## Run a node
 
 ```sh
