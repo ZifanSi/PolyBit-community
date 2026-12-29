@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 510" width="900" height="510" role="img" aria-label="GPU nodes: 1 H100 80GB x4, 2 H100 80GB x8, 3 H200 x4, 4 RTX 6000 x2, 5 L40S x1, 6 RTX 5090 x1, 7 RTX 5090 x1, 8 RTX 5090 x1, 9 RTX 5090 x1, 10 RTX 4090 x2, 11 RTX 3090 x2">
+  <rect width="900" height="510" rx="12" fill="#0d1117"/>
+  <defs><g id="blades" fill="#8b949e"><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(0.0)"/><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(51.4)"/><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(102.9)"/><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(154.3)"/><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(205.7)"/><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(257.1)"/><path d="M0 0C3-5 9-8 12-4C9-2 5 0 0 0Z" transform="rotate(308.6)"/></g><g id="card"><g>
+    <rect x="15" y="56" width="5" height="54" rx="1" fill="#8b949e"/>
+    <rect x="20" y="60" width="82" height="46" rx="5" fill="#24272c" stroke="#45494f" stroke-width="1.2"/>
+    <rect x="26" y="60" width="70" height="3" fill="#76b900"/>
+    <rect x="48" y="106" width="40" height="5" fill="#c8952c"/>
+    <circle cx="42" cy="85" r="16" fill="#15171a" stroke="#45494f" stroke-width="1.2"/><g transform="translate(42 85)"><g><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="0.62s" repeatCount="indefinite"/><use href="#blades"/></g></g><circle cx="42" cy="85" r="4" fill="#76b900"/><circle cx="80" cy="85" r="16" fill="#15171a" stroke="#45494f" stroke-width="1.2"/><g transform="translate(80 85)"><g><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="0.67s" repeatCount="indefinite"/><use href="#blades"/></g></g><circle cx="80" cy="85" r="4" fill="#76b900"/>
+    <circle cx="97" cy="67" r="2.2" fill="#76b900"><animate attributeName="opacity" values="1;0.2;1" dur="1.6s" begin="0s" repeatCount="indefinite"/></circle>
+  </g></g></defs>
+  <use href="#card" transform="translate(47.25 -58) scale(1.5)"/>
+  <text x="135" y="133" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">H100 80GB ×4</text>
+  <text x="135" y="152" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 1</text>
+  <use href="#card" transform="translate(257.25 -58) scale(1.5)"/>
+  <text x="345" y="133" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">H100 80GB ×8</text>
+  <text x="345" y="152" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 2</text>
+  <use href="#card" transform="translate(467.25 -58) scale(1.5)"/>
+  <text x="555" y="133" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">H200 ×4</text>
+  <text x="555" y="152" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 3</text>
+  <use href="#card" transform="translate(677.25 -58) scale(1.5)"/>
+  <text x="765" y="133" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 6000 ×2</text>
+  <text x="765" y="152" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 4</text>
+  <use href="#card" transform="translate(47.25 100) scale(1.5)"/>
+  <text x="135" y="291" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">L40S ×1</text>
+  <text x="135" y="310" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 5</text>
+  <use href="#card" transform="translate(257.25 100) scale(1.5)"/>
+  <text x="345" y="291" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 5090 ×1</text>
+  <text x="345" y="310" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 6</text>
+  <use href="#card" transform="translate(467.25 100) scale(1.5)"/>
+  <text x="555" y="291" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 5090 ×1</text>
+  <text x="555" y="310" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 7</text>
+  <use href="#card" transform="translate(677.25 100) scale(1.5)"/>
+  <text x="765" y="291" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 5090 ×1</text>
+  <text x="765" y="310" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 8</text>
+  <use href="#card" transform="translate(152.25 258) scale(1.5)"/>
+  <text x="240" y="449" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 5090 ×1</text>
+  <text x="240" y="468" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 9</text>
+  <use href="#card" transform="translate(362.25 258) scale(1.5)"/>
+  <text x="450" y="449" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 4090 ×2</text>
+  <text x="450" y="468" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 10</text>
+  <use href="#card" transform="translate(572.25 258) scale(1.5)"/>
+  <text x="660" y="449" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="700" fill="#e6edf3">RTX 3090 ×2</text>
+  <text x="660" y="468" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#76b900">node 11</text>
+</svg>
