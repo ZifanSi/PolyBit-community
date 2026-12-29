@@ -5,6 +5,9 @@
     polybit audit     verify ledger integrity and exit (non-zero status on problems)
     polybit anchors   check every anchor against the public chain (non-zero status on problems)
     polybit anchors new-key   make a key for PB_ANCHOR_KEY (offline)
+    polybit blocks new-key    make a key for PB_BLOCK_KEY (offline)
+    polybit follow    keep your own checked copy of a node's block headers (see polybit/light.py)
+    polybit check     check a receipt from /receipt without the node
     polybit wallet    offline self-custody wallet (see polybit/wallet_cli.py)
 """
 
@@ -92,6 +95,17 @@ def _new_anchor_key() -> int:
     return 0
 
 
+def _new_block_key() -> int:
+    from polybit import signing
+
+    key = signing.new_key()
+    print("New block key. Put it in .env as PB_BLOCK_KEY, never commit it:")
+    print(key.private_bytes_raw().hex())
+    print("Public key. Publish it, people pass it to `polybit follow --signer`:")
+    print(signing.public_bytes(key).hex())
+    return 0
+
+
 def _run(settings: Settings) -> int:
     from polybit.bot.client import PolyBitBot
 
@@ -106,6 +120,12 @@ def main(argv: list[str] | None = None) -> int:
         from polybit.wallet_cli import main as wallet_main
 
         return wallet_main(argv[1:])
+    if argv[:1] in (["follow"], ["check"]):  # offline from us too
+        from polybit.light_cli import main as light_main
+
+        return light_main(argv)
+    if argv == ["blocks", "new-key"]:
+        return _new_block_key()
     if argv == ["anchors", "new-key"]:
         return _new_anchor_key()
     parser = argparse.ArgumentParser(prog="polybit", description="PolyBit: Discord-native PB currency")

@@ -9,22 +9,29 @@ block after it stops matching. `polybit audit` checks all of it.
 
 Entries are picked by "not sealed yet", not by id range, so a transaction that commits
 late (lower id, later commit) still lands in the next block instead of being skipped.
+
+With PB_BLOCK_KEY set the node signs each block's hash. That makes the node answerable:
+two different signed blocks at one height are proof it rewrote history, for anyone who
+kept the first one (`polybit follow`, see light.py).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 import asyncpg
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from polybit import ledger
 
 GENESIS = bytes(32)
 SEAL_LOCK = 0x50424C4B  # advisory lock key: only one sealer at a time
 MAX_BLOCK_TX = 5000
+BLOCK_DOMAIN = b"polybit block v1\n"  # so a block signature can't pass for any other message
 
 
 def _sha(data: bytes) -> bytes:
@@ -84,9 +91,34 @@ class Block:
     merkle_root: bytes
     tx_count: int
     created_at: datetime
+    network: str | None = None  # these three: only on blocks sealed with a block key
+    signer: bytes | None = None
+    signature: bytes | None = None
 
 
-def _block(row: asyncpg.Record) -> Block:
+BLOCK_QUERY = """
+    SELECT b.*, s.network, s.signer, s.signature
+    FROM blocks b LEFT JOIN block_signatures s ON s.height = b.height
+"""
+
+
+def _signed_bytes(network: str, digest: bytes) -> bytes:
+    return BLOCK_DOMAIN + network.encode() + b"\n" + digest
+
+
+def signature_ok(b: Block) -> bool:
+    if b.network is None or b.signer is None or b.signature is None:
+        return False
+    try:
+        Ed25519PublicKey.from_public_bytes(b.signer).verify(b.signature, _signed_bytes(b.network, b.hash))
+        return True
+    except (InvalidSignature, ValueError):
+        return False
+
+
+def from_row(row: asyncpg.Record) -> Block:
+    """A block as fetched with BLOCK_QUERY."""
+    signed = row["signature"] is not None
     return Block(
         height=row["height"],
         hash=bytes(row["hash"]),
@@ -94,17 +126,27 @@ def _block(row: asyncpg.Record) -> Block:
         merkle_root=bytes(row["merkle_root"]),
         tx_count=row["tx_count"],
         created_at=row["created_at"],
+        network=row["network"],
+        signer=bytes(row["signer"]) if signed else None,
+        signature=bytes(row["signature"]) if signed else None,
     )
 
 
-def _recompute(b: Block) -> bytes:
+def recompute(b: Block) -> bytes:
     return block_hash(
         height=b.height, prev_hash=b.prev_hash, merkle=b.merkle_root, tx_count=b.tx_count, created_at=b.created_at
     )
 
 
-async def seal_block(pool: asyncpg.Pool, *, max_tx: int = MAX_BLOCK_TX) -> Block | None:
-    """Seal every unsealed entry (up to max_tx) into a new block. None if there was nothing to seal."""
+async def seal_block(
+    pool: asyncpg.Pool,
+    *,
+    max_tx: int = MAX_BLOCK_TX,
+    signer: Ed25519PrivateKey | None = None,
+    network: str = "polybit",
+) -> Block | None:
+    """Seal every unsealed entry (up to max_tx) into a new block, signed if there is a signer.
+    None if there was nothing to seal."""
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock($1)", SEAL_LOCK)
         last = await conn.fetchrow("SELECT height, hash FROM blocks ORDER BY height DESC LIMIT 1")
@@ -139,20 +181,28 @@ async def seal_block(pool: asyncpg.Pool, *, max_tx: int = MAX_BLOCK_TX) -> Block
             """,
             [r["id"] for r in rows], height,
         )
-    return Block(height, digest, prev, root, len(rows), created_at)
+        block = Block(height, digest, prev, root, len(rows), created_at)
+        if signer is None:
+            return block
+        pubkey, signature = signer.public_key().public_bytes_raw(), signer.sign(_signed_bytes(network, digest))
+        await conn.execute(
+            "INSERT INTO block_signatures (height, network, signer, signature) VALUES ($1, $2, $3, $4)",
+            height, network, pubkey, signature,
+        )
+    return replace(block, network=network, signer=pubkey, signature=signature)
 
 
 async def get_block(pool: asyncpg.Pool, height: int | None = None) -> Block | None:
     """A block by height, or the latest one."""
     async with pool.acquire() as conn:
         if height is None:
-            row = await conn.fetchrow("SELECT * FROM blocks ORDER BY height DESC LIMIT 1")
+            row = await conn.fetchrow(BLOCK_QUERY + " ORDER BY b.height DESC LIMIT 1")
         else:
-            row = await conn.fetchrow("SELECT * FROM blocks WHERE height = $1", height)
-    return _block(row) if row else None
+            row = await conn.fetchrow(BLOCK_QUERY + " WHERE b.height = $1", height)
+    return from_row(row) if row else None
 
 
-async def _leaves(conn: asyncpg.Connection, height: int) -> list[bytes]:
+async def leaves(conn: asyncpg.Connection, height: int) -> list[bytes]:
     rows = await conn.fetch(
         """
         SELECT j.hash FROM block_entries b JOIN journal j ON j.id = b.journal_id
@@ -189,30 +239,33 @@ async def verify_entry(pool: asyncpg.Pool, journal_id: int) -> Verification | No
         placed = await conn.fetchrow("SELECT height, position FROM block_entries WHERE journal_id = $1", journal_id)
         if placed is None:
             return Verification(journal_id, stored, entry_ok, None)
-        block = _block(await conn.fetchrow("SELECT * FROM blocks WHERE height = $1", placed["height"]))
-        leaves = await _leaves(conn, block.height)
-        proof_ok = verify_proof(stored, merkle_proof(leaves, placed["position"]), block.merkle_root)
+        block = from_row(await conn.fetchrow(BLOCK_QUERY + " WHERE b.height = $1", placed["height"]))
+        hashes = await leaves(conn, block.height)
+        proof_ok = verify_proof(stored, merkle_proof(hashes, placed["position"]), block.merkle_root)
         prev = await conn.fetchval("SELECT hash FROM blocks WHERE height = $1", block.height - 1)
         link_ok = block.prev_hash == (bytes(prev) if prev is not None else GENESIS)
-        block_ok = _recompute(block) == block.hash and link_ok
+        signed_ok = block.signature is None or signature_ok(block)
+        block_ok = recompute(block) == block.hash and link_ok and signed_ok
     return Verification(journal_id, stored, entry_ok, block, placed["position"], proof_ok, block_ok)
 
 
 async def audit_blocks(conn: asyncpg.Connection, limit: int = 20) -> list[str]:
-    """Walk the whole chain: links, Merkle roots, block hashes. Runs inside the caller's transaction."""
+    """Walk the whole chain: links, Merkle roots, hashes, signatures. Runs inside the caller's transaction."""
     problems: list[str] = []
     prev = GENESIS
     expected_height = 1
-    async for row in conn.cursor("SELECT * FROM blocks ORDER BY height"):
-        b = _block(row)
+    async for row in conn.cursor(BLOCK_QUERY + " ORDER BY b.height"):
+        b = from_row(row)
         if b.height != expected_height:
             problems.append(f"Block #{expected_height} is missing.")
         if b.prev_hash != prev:
             problems.append(f"Block #{b.height} doesn't link to the block before it.")
-        if _recompute(b) != b.hash:
+        if recompute(b) != b.hash:
             problems.append(f"Block #{b.height} hash doesn't match its header.")
-        leaves = await _leaves(conn, b.height)
-        if len(leaves) != b.tx_count or merkle_root(leaves) != b.merkle_root:
+        if b.signature is not None and not signature_ok(b):
+            problems.append(f"Block #{b.height} signature doesn't verify.")
+        hashes = await leaves(conn, b.height)
+        if len(hashes) != b.tx_count or merkle_root(hashes) != b.merkle_root:
             problems.append(f"Block #{b.height} Merkle root doesn't match its entries.")
         prev = b.hash
         expected_height = b.height + 1

@@ -10,7 +10,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from polybit import extensions
-from polybit.bot import metrics, ui
+from polybit.bot import explorer, metrics, ui
 from polybit.bot.ratelimit import PolyBitTree, RateLimiter, SlowDown
 from polybit.config import Settings
 from polybit.db import create_pool
@@ -46,6 +46,7 @@ class PolyBitBot(commands.Bot):
         self.http_app.router.add_get("/healthz", _health)
         self.http_app[metrics.BOT] = self
         self.http_app.router.add_get("/metrics", metrics.handle)
+        self.http_app.router.add_get("/chain/headers", explorer.headers)
         self._http_runner: web.AppRunner | None = None
 
     async def setup_hook(self) -> None:

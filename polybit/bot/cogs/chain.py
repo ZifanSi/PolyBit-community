@@ -2,19 +2,23 @@
 
     /block [height]    a block's header (latest if no height)
     /verify txid       prove a transaction is in the chain, untouched, and pinned on Base
+    /receipt txid      the same proof as a file, checkable without this node (light.py)
 """
 
 from __future__ import annotations
 
+import io
+import json
 import logging
 from typing import TYPE_CHECKING
 
 import aiohttp
 import discord
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from polybit import anchor, chain
+from polybit import anchor, chain, light
 from polybit.bot import ui
 from polybit.errors import NotFound
 
@@ -35,6 +39,8 @@ def block_embed(b: chain.Block, title: str | None = None) -> discord.Embed:
     embed.add_field(name="Merkle root", value=_hex(b.merkle_root), inline=False)
     embed.add_field(name="Transactions", value=f"{b.tx_count:,}", inline=True)
     embed.add_field(name="Sealed", value=ui.ts(b.created_at, "f"), inline=True)
+    if b.signer is not None:
+        embed.add_field(name="Signed by", value=_hex(b.signer), inline=False)
     return embed
 
 
@@ -53,6 +59,8 @@ class ChainCog(commands.Cog):
         self.bot = bot
         self.anchorer: anchor.Anchorer | None = None
         self._session: aiohttp.ClientSession | None = None
+        seed = bot.settings.block_key
+        self._block_key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed)) if seed else None
 
     async def cog_load(self) -> None:
         settings = self.bot.settings
@@ -90,7 +98,9 @@ class ChainCog(commands.Cog):
     @tasks.loop(minutes=10)
     async def sealer(self) -> None:
         try:
-            block = await chain.seal_block(self.bot.pool)
+            block = await chain.seal_block(
+                self.bot.pool, signer=self._block_key, network=self.bot.settings.chain_id
+            )
         except Exception:
             log.exception("Sealing a block failed")
             return
@@ -150,3 +160,20 @@ class ChainCog(commands.Cog):
         if v.block is not None:
             embed.add_field(name="Block hash", value=_hex(v.block.hash), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    # ---------------------------------------------------------------- receipt
+
+    @app_commands.command(name="receipt", description="A proof of your transaction that anyone can check offline.")
+    @app_commands.describe(txid="Transaction number, e.g. 12.")
+    async def receipt(self, interaction: discord.Interaction, txid: app_commands.Range[int, 1]) -> None:
+        if self.bot.economy is None or self.bot.pool is None:
+            raise RuntimeError("receipt used before the bot finished starting")
+        # Same rule as /gettransaction: a receipt holds the whole entry, memo and all.
+        if await self.bot.economy.get_transaction(txid, viewer_id=interaction.user.id) is None:
+            raise NotFound(f"Transaction #{txid} not found (or it isn't yours).")
+        data = await light.make_receipt(self.bot.pool, txid)
+        if data is None:
+            raise NotFound(f"Transaction #{txid} isn't in a block yet. Try again after the next one.")
+        file = discord.File(io.BytesIO(json.dumps(data, indent=1).encode()), filename=f"receipt-{txid}.json")
+        embed = ui.ok_embed(f"Receipt #{txid}", f"Check it with `polybit check receipt-{txid}.json`.")
+        await interaction.response.send_message(embed=embed, file=file, ephemeral=True)

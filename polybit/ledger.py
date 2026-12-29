@@ -39,7 +39,7 @@ class PostResult:
     replayed: bool  # True if the idempotency key had already been used
 
 
-def entry_hash(
+def entry_body(
     *,
     journal_id: int,
     created_at: datetime,
@@ -52,11 +52,8 @@ def entry_hash(
     signer: bytes | None = None,
     signature: bytes | None = None,
     payload: str | None = None,
-) -> bytes:
-    """SHA-256 over a canonical JSON form of one journal entry and its legs.
-
-    Anyone with a copy of the ledger can recompute it; changing any field changes the hash.
-    """
+) -> dict:
+    """Everything an entry's hash covers, as plain JSON types."""
     body: dict = {
         "v": 1,
         "id": journal_id,
@@ -70,8 +67,20 @@ def entry_hash(
     }
     if signer is not None and signature is not None:
         body.update(v=2, signer=signer.hex(), sig=signature.hex(), payload=payload)
+    return body
+
+
+def hash_body(body: dict) -> bytes:
     raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).digest()
+
+
+def entry_hash(**fields) -> bytes:
+    """SHA-256 over a canonical JSON form of one journal entry and its legs (see entry_body).
+
+    Anyone with a copy of the ledger can recompute it; changing any field changes the hash.
+    """
+    return hash_body(entry_body(**fields))
 
 
 ENTRY_QUERY = """
@@ -83,9 +92,9 @@ ENTRY_QUERY = """
 """
 
 
-def recompute(row: asyncpg.Record) -> bytes:
-    """Hash of an entry as fetched with ENTRY_QUERY."""
-    return entry_hash(
+def body_of(row: asyncpg.Record) -> dict:
+    """entry_body of a row fetched with ENTRY_QUERY."""
+    return entry_body(
         journal_id=row["id"],
         created_at=row["created_at"],
         kind=row["kind"],
@@ -98,6 +107,11 @@ def recompute(row: asyncpg.Record) -> bytes:
         signature=_bytes(row["signature"]),
         payload=row["payload"],
     )
+
+
+def recompute(row: asyncpg.Record) -> bytes:
+    """Hash of an entry as fetched with ENTRY_QUERY."""
+    return hash_body(body_of(row))
 
 
 def _bytes(value) -> bytes | None:

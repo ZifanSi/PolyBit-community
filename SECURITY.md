@@ -29,7 +29,7 @@ Everything is **fail-closed**: if a check fails or can't run, the commit/push is
 
 - Discord bot tokens, real Discord user/server IDs (17–20 digit snowflakes)
 - Database passwords, including passwords inside connection strings
-- Filled-in `PB_DISCORD_TOKEN`, `PB_DB_PASSWORD`, `POSTGRES_PASSWORD`, `PB_ANCHOR_KEY` values
+- Filled-in `PB_DISCORD_TOKEN`, `PB_DB_PASSWORD`, `POSTGRES_PASSWORD`, `PB_ANCHOR_KEY`, `PB_BLOCK_KEY` values
 - EVM private keys assigned in code or config
 - Everything in gitleaks' default rule set (API keys, private keys, cloud credentials …)
 - Sensitive files: `.env*`, `.devdb/`, `rules/`, keys and
@@ -66,6 +66,8 @@ Always use `--redact` so secret values never appear in your terminal or logs.
    - Discord token: Developer Portal → your app → Bot → **Reset Token**
    - Database: change the PostgreSQL password and update `.env`
    - Anchor key: `polybit anchors new-key`, move any leftover ETH, update `.env`
+   - Block key: `polybit blocks new-key`, update `.env`, publish the new public key.
+     Followers start a new header file for it
 3. Deleting the file in a new commit does **not** remove the secret from history.
    History is only rewritten with the owner's explicit approval.
 
@@ -76,6 +78,7 @@ Always use `--redact` so secret values never appear in your terminal or logs.
 - Use a separate bot token and database for development and production.
 - The anchor key only pays gas: keep just enough testnet ETH on it. Fees are capped by
   `PB_ANCHOR_MAX_GWEI`, and the bot refuses to sign if the RPC reports another chain.
+- The block key signs blocks. Whoever has it can sign a fake history in your name.
 - Self-custody wallet keys (`~/.polybit/wallet.key`) belong to users and never touch the
   server. Only the signed `pb1.` token is sent.
 - Don't paste `.env` contents, tokens or logs with IDs into issues or chat.

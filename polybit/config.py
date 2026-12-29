@@ -20,6 +20,7 @@ T = TypeVar("T")
 MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 CHAIN_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 EVM_KEY_RE = re.compile(r"^(0x)?[0-9a-fA-F]{64}$")
+BLOCK_KEY_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 BASE_SEPOLIA = 84532
 
 
@@ -35,7 +36,7 @@ def _opt_int(raw: str) -> int | None:
     return int(raw) if raw.strip() else None
 
 
-def _safe_url(url: str) -> bool:
+def safe_url(url: str) -> bool:
     if url.startswith("https://"):
         return True
     host = url.removeprefix("http://").split("/")[0].rsplit(":", 1)[0]
@@ -84,6 +85,8 @@ class Settings:
     # Name of this PolyBit network. Signed transactions name it, so a signature made for
     # one deployment can't be replayed on another. Changing it voids unsent signatures.
     chain_id: str = "polybit"
+    # Ed25519 seed that signs each block (`polybit blocks new-key`). Secret: .env only. Empty = unsigned.
+    block_key: str = field(default="", repr=False)
 
     # Anchoring block hashes to a public EVM chain (polybit/anchor.py). Empty RPC = off.
     anchor_rpc_url: str = ""
@@ -135,6 +138,7 @@ class Settings:
             block_channel_id=read("PB_BLOCK_CHANNEL_ID", _opt_int, d.block_channel_id),
             rate_limit_per_minute=read("PB_RATE_LIMIT_PER_MINUTE", int, d.rate_limit_per_minute),
             chain_id=env.get("PB_CHAIN_ID", d.chain_id),
+            block_key=env.get("PB_BLOCK_KEY", d.block_key).strip(),
             anchor_rpc_url=env.get("PB_ANCHOR_RPC_URL", d.anchor_rpc_url).strip(),
             anchor_key=env.get("PB_ANCHOR_KEY", d.anchor_key).strip(),
             anchor_chain_id=read("PB_ANCHOR_CHAIN_ID", int, d.anchor_chain_id),
@@ -173,8 +177,9 @@ class Settings:
         check(self.block_minutes >= 0, "PB_BLOCK_MINUTES can't be negative")
         check(self.rate_limit_per_minute >= 0, "PB_RATE_LIMIT_PER_MINUTE can't be negative")
         check(bool(CHAIN_ID_RE.match(self.chain_id)), "PB_CHAIN_ID must be 1-32 of a-z 0-9 - _")
+        check(not self.block_key or bool(BLOCK_KEY_RE.match(self.block_key)), "PB_BLOCK_KEY must be 32 bytes of hex")
         if self.anchor_rpc_url:
-            check(_safe_url(self.anchor_rpc_url), "PB_ANCHOR_RPC_URL must be https (or http on localhost)")
+            check(safe_url(self.anchor_rpc_url), "PB_ANCHOR_RPC_URL must be https (or http on localhost)")
             check(bool(EVM_KEY_RE.match(self.anchor_key)), "PB_ANCHOR_KEY must be a 32-byte hex private key")
             check(self.anchor_chain_id > 0, "PB_ANCHOR_CHAIN_ID must be above 0")
             check(self.anchor_minutes > 0, "PB_ANCHOR_MINUTES must be above 0")
