@@ -52,6 +52,7 @@ class Settings:
     """Bot and ledger settings. Amounts are in units (see polybit.money)."""
 
     discord_token: str = field(default="", repr=False)
+    # A Postgres URL, or "local" to run our own (polybit/localdb.py).
     database_url: str = "postgresql://polybit:polybit@localhost:5432/polybit"
     # Discord user IDs allowed to mint, burn and freeze. Wallets are global, so
     # this is deliberately NOT tied to per-server administrator permissions.

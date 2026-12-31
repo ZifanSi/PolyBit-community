@@ -29,20 +29,33 @@ PB isn't worth money and there's no token sale. If someone is selling you PB, it
 
 ## Running a node
 
-You need Docker and a Discord bot token.
+No Docker, no database server. You need [uv](https://docs.astral.sh/uv/), git and a Discord account.
 
 ```sh
-# .env
-#   PB_DISCORD_TOKEN   from the Discord dev portal
-#   PB_ADMIN_IDS       your Discord user id
-#   PB_DB_PASSWORD     make one up
-docker compose up -d
+uv tool install --python 3.12 "polybit[local] @ git+https://github.com/ZifanSi/PolyBit-community"
+mkdir pb && cd pb
+polybit setup      # asks for a bot token, writes .env, gives you the invite link
+polybit run
 ```
 
-Every other knob is in `polybit/config.py` with a comment next to it. Defaults are fine.
+Run it from that folder, that's where `.env` is. Ctrl-C stops the bot and its database. The data
+is in `~/.polybit`. New slash commands can take a while to show up, restart Discord if they don't.
 
-Take backups. `sh scripts/backup.sh` from cron is enough. `scripts/restore.sh` wipes the db
-before it restores, so read what you're typing.
+Something off? `polybit doctor` checks the token, the database and the config, and tells you what
+to fix.
+
+Already have a Postgres? Set `PB_DATABASE_URL`. Like Docker better? Clone this, run `polybit setup`,
+pick docker, then `docker compose up -d`. Every other knob is in `polybit/config.py` with a comment
+next to it.
+
+Take backups:
+
+```sh
+polybit backup                      # ./backups, copy them somewhere else
+polybit restore <file> --yes        # saves what you have, then replaces it
+```
+
+On compose it's `scripts/backup.sh` and `scripts/restore.sh`. That restore doesn't save first.
 
 ## The chain
 

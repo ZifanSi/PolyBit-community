@@ -1,7 +1,11 @@
 """Command-line entry point.
 
+    polybit setup     ask a few questions, write .env
+    polybit doctor    check the config, Discord and the database, change nothing
     polybit run       start the Discord bot (default)
     polybit migrate   apply database migrations and exit
+    polybit backup [FOLDER]        dump the database (default ./backups)
+    polybit restore FILE --yes     replace the database with a dump, saving the old one first
     polybit audit     verify ledger integrity and exit (non-zero status on problems)
     polybit anchors   check every anchor against the public chain (non-zero status on problems)
     polybit anchors new-key   make a key for PB_ANCHOR_KEY (offline)
@@ -17,8 +21,11 @@ import argparse
 import asyncio
 import logging
 import sys
+from dataclasses import replace
+from pathlib import Path
 
-from dotenv import load_dotenv
+import asyncpg
+from dotenv import find_dotenv, load_dotenv
 
 from polybit.config import ConfigError, Settings
 from polybit.money import format_amount
@@ -107,11 +114,65 @@ def _new_block_key() -> int:
 
 
 def _run(settings: Settings) -> int:
+    import discord
+
     from polybit.bot.client import PolyBitBot
 
     bot = PolyBitBot(settings)
-    bot.run(settings.discord_token, log_handler=None)
+    try:
+        bot.run(settings.discord_token, log_handler=None)
+    except discord.LoginFailure:
+        print("Discord rejected the token. Reset it in the developer portal and update PB_DISCORD_TOKEN.",
+              file=sys.stderr)
+        return 1
     return 0
+
+
+async def _restore(settings: Settings, file: Path) -> int:
+    from polybit import dump
+
+    saved = await dump.restore(settings.database_url, file, Path("backups"))
+    if saved is not None:
+        print(f"saved what was there to {saved}")
+    await _migrate(settings)  # the dump may be from an older version
+    return await _audit(settings)
+
+
+def _command(args: argparse.Namespace, settings: Settings, env_file: str) -> int:
+    from polybit import dump, setup_cli
+
+    match args.command:
+        case "doctor":
+            return asyncio.run(setup_cli.doctor(settings, env_file))
+        case "backup":
+            print(f"saved {dump.backup(settings.database_url, Path(args.path or 'backups'))}")
+            return 0
+        case "restore":
+            return asyncio.run(_restore(settings, Path(args.path)))
+        case "migrate":
+            return asyncio.run(_migrate(settings))
+        case "audit":
+            return asyncio.run(_audit(settings))
+        case "anchors":
+            return asyncio.run(_anchors(settings))
+        case _:
+            return _run(settings)
+
+
+def _setup() -> int:
+    from polybit import setup_cli
+
+    if not sys.stdin.isatty():
+        print("setup asks questions, run it in a terminal", file=sys.stderr)
+        return 2
+    try:
+        return asyncio.run(setup_cli.setup(Path.cwd()))
+    except (KeyboardInterrupt, EOFError):
+        print("\nnothing written")
+        return 1
+    except setup_cli.SetupError as exc:
+        print(f"{exc}. Nothing written.", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -128,11 +189,27 @@ def main(argv: list[str] | None = None) -> int:
         return _new_block_key()
     if argv == ["anchors", "new-key"]:
         return _new_anchor_key()
-    parser = argparse.ArgumentParser(prog="polybit", description="PolyBit: Discord-native PB currency")
-    parser.add_argument("command", nargs="?", default="run", choices=["run", "migrate", "audit", "anchors"])
+    if argv == ["setup"]:
+        return _setup()
+    parser = argparse.ArgumentParser(
+        prog="polybit", description="PolyBit: Discord-native PB currency",
+        epilog="also: setup, wallet, follow, check, blocks new-key, anchors new-key",
+    )
+    parser.add_argument(
+        "command", nargs="?", default="run",
+        choices=["run", "doctor", "backup", "restore", "migrate", "audit", "anchors"],
+    )
+    parser.add_argument("path", nargs="?", help="backup: folder. restore: the dump file")
+    parser.add_argument("--yes", action="store_true", help="restore: yes, replace the database")
     args = parser.parse_args(argv)
+    if args.path and args.command not in ("backup", "restore"):
+        parser.error(f"{args.command} takes no arguments")
+    if args.command == "restore" and not (args.path and args.yes):
+        parser.error("restore replaces the whole database: polybit restore FILE --yes")
 
-    load_dotenv()
+    # The .env where you are, not where polybit is installed; then the checkout's own.
+    env_file = find_dotenv(usecwd=True) or find_dotenv()
+    load_dotenv(env_file)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
@@ -142,16 +219,20 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings.from_env()
         settings.validate(require_token=args.command == "run")
     except ConfigError as exc:
-        print(f"Bad config: {exc} (see polybit/config.py)", file=sys.stderr)
+        hint = "run `polybit setup`" if not env_file else "see polybit/config.py"
+        print(f"Bad config: {exc} ({hint})", file=sys.stderr)
         return 2
 
-    if args.command == "migrate":
-        return asyncio.run(_migrate(settings))
-    if args.command == "audit":
-        return asyncio.run(_audit(settings))
-    if args.command == "anchors":
-        return asyncio.run(_anchors(settings))
-    return _run(settings)
+    from polybit import dump, localdb, setup_cli
+
+    try:
+        with localdb.database(settings.database_url) as url:
+            return _command(args, replace(settings, database_url=url), env_file)
+    except (localdb.LocalDbError, dump.DumpError) as exc:
+        print(exc, file=sys.stderr)
+    except (ConnectionError, asyncpg.InvalidAuthorizationSpecificationError, asyncpg.InvalidCatalogNameError) as exc:
+        print(f"database: {setup_cli.db_problem(exc)}. Try `polybit doctor`.", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

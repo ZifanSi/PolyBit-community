@@ -18,11 +18,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Postgres programs for PB_DATABASE_URL=local. No wheels past 3.12: there, install Postgres itself.
+local = ['pgserver>=0.1.4; python_version < "3.13"']
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.23",
     "pytest-cov>=6",
-    "pgserver>=0.1.4",
+    'pgserver>=0.1.4; python_version < "3.13"',
     "ruff>=0.8",
     "mypy>=1.13",
 ]
@@ -53,8 +55,6 @@ select = ["E", "F", "W", "I", "B", "UP", "ASYNC", "S", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # Tests assert, use fake secrets and fixed subprocess calls.
 "tests/**" = ["S101", "S105", "S106", "S311", "S603"]
-# Starts local Postgres binaries with fixed arguments.
-"scripts/dev_run.py" = ["S603"]
 
 [tool.mypy]
 python_version = "3.11"
