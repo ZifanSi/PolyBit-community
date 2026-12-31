@@ -10,54 +10,70 @@
   <img src="https://img.shields.io/badge/license-MIT-5865F2?style=flat-square&labelColor=0d1117" alt="MIT">
 </p>
 
-GPU coin that lives in Discord. Mine PB, spend it on compute you don't own.
-This repo is the bot and the ledger. The GPU market is an extension.
+PB is a coin you mine with a GPU and spend on a bigger GPU. It lives in Discord, because
+that's where everyone already was.
+
+This repo is the bot and the chain under it. The GPU market plugs in as an extension.
+
+PB isn't worth money and there's no token sale. If someone is selling you PB, it's not us.
 
 <p align="center">
   <img src=".github/flow.svg" alt="Three RTX 3070s mine PB, PB rents an H200" width="720">
 </p>
 
-## nodes
+## The network
 
 <p align="center">
-  <img src=".github/nodes.svg" alt="11 nodes: 4x H100, 8x H100, 4x H200, 2x RTX 6000, L40S, 4 single RTX 5090, 2x RTX 4090, 2x RTX 3090" width="720">
+  <img src=".github/nodes.svg" alt="Subway map. Line A: 4x H100, 8x H100, 4x H200, 2x RTX 6000, L40S. Line B: four single RTX 5090, 2x RTX 4090, 2x RTX 3090. Both end at PB." width="720">
 </p>
 
-## run
+## Running a node
+
+You need Docker and a Discord bot token.
 
 ```sh
-# .env: PB_DISCORD_TOKEN, PB_ADMIN_IDS, PB_DB_PASSWORD. rest is in polybit/config.py
+# .env
+#   PB_DISCORD_TOKEN   from the Discord dev portal
+#   PB_ADMIN_IDS       your Discord user id
+#   PB_DB_PASSWORD     make one up
 docker compose up -d
 ```
 
-## chain
+Every other knob is in `polybit/config.py` with a comment next to it. Defaults are fine.
 
-Every tx is hashed. Every 10 min they go into a block, linked to the last one.
-`PB_BLOCK_KEY` signs blocks, `PB_ANCHOR_KEY` pins them to Base Sepolia.
+Take backups. `sh scripts/backup.sh` from cron is enough. `scripts/restore.sh` wipes the db
+before it restores, so read what you're typing.
 
-```sh
-polybit blocks new-key
-polybit anchors new-key
-polybit audit        # recheck everything in the db
-polybit anchors      # recheck everything on Base
-```
+## The chain
 
-Don't trust the node? Good. Keep your own headers:
+It's Postgres with a hash chain on top, not proof of work. One node seals a block every ten
+minutes. That means you'd have to trust whoever runs the node, so most of the work here went
+into making that person easy to catch:
+
+- set `PB_BLOCK_KEY` and every block gets signed (`polybit blocks new-key`)
+- set `PB_ANCHOR_RPC_URL` and `PB_ANCHOR_KEY` and block hashes get written to Base Sepolia (`polybit anchors new-key`)
+- anyone can keep their own copy of the headers and compare
+
+That last one is the one that matters. Run it somewhere the operator can't touch:
 
 ```sh
 polybit follow https://node.example --watch 10
-polybit check receipt-12.json       # from /receipt
 ```
 
-If the node ever rewrites a block you already have, `follow` says so and saves both copies.
+If a block you already have ever changes, it yells and saves both versions. Two signatures from
+the same key at the same height is not something you can explain away.
 
-Node side: set `PB_API_PORT`, proxy `/chain/` over https, nothing else.
+To prove a single payment, get the file from `/receipt` and run `polybit check receipt-12.json`.
+No node needed.
 
-## wallet
+If you're the operator: `polybit audit` rechecks the db, `polybit anchors` rechecks Base.
+For followers, set `PB_API_PORT` and put `/chain/` behind https. Only `/chain/`, `/metrics` is yours.
 
-`/getbalance` `/send` `/sendmany` `/mine` `/block` `/verify` `/receipt`
+## Wallets
 
-Hold your own key. After `/setkey` nobody moves your PB but you, admins included.
+`/getbalance`, `/send`, `/mine`, `/block`, `/verify`. If you've used bitcoin-cli you know the rest.
+
+By default the node holds your coins. Not your keys, etc. To fix that:
 
 ```sh
 polybit wallet keygen
@@ -65,38 +81,43 @@ polybit wallet bind --user <discord id>                    # paste into /setkey
 polybit wallet send --from <id> --to <id>=2.5 --nonce 1    # paste into /submit
 ```
 
-## extend
+After `/setkey` nobody can spend from that wallet without your signature, admins included.
+There's no undo and no recovery. Lose the key, lose the coins. Back it up first.
+
+## Extensions
+
+A Python module with a `setup(bot)`. Name it in `PB_EXTENSIONS` and it loads at startup.
 
 ```python
-# PB_EXTENSIONS=my_ext
-MIGRATIONS = "my_ext.migrations"
+MIGRATIONS = "my_ext.migrations"   # optional
 
 async def setup(bot):
     await bot.add_cog(MyCog(bot))
 ```
 
-Escrow is `economy.hold / release / refund`. Job queue is `polybit/workqueue.py`.
-Mint rules are `polybit/policy.py`.
+If you charge for something, use `economy.hold` / `release` / `refund` and don't touch the ledger
+tables yourself. If you need workers, there's a job queue in `polybit/workqueue.py`. The docstring
+is the manual.
 
-## backup
-
-```sh
-sh scripts/backup.sh
-sh scripts/restore.sh backups/<file>.dump --yes    # wipes the db first
-```
-
-## hack
+## Hacking on it
 
 ```sh
 pip install -e ".[dev]"
 sh scripts/security/install-hooks.sh
-pytest               # needs PB_TEST_DATABASE_URL. it gets wiped
+pytest
 ```
 
-## papers
+Tests need a Postgres in `PB_TEST_DATABASE_URL` and they drop everything in it. Don't point it at
+anything you like.
+
+Patches welcome. If it touches the ledger, bring a test that fails without it.
+
+Security bugs go through [SECURITY.md](SECURITY.md), not issues.
+
+## Reading
 
 [Hyperscale Datacenters](https://www.usenix.org/system/files/osdi24-kumar.pdf),
 [Totoro](https://dl.acm.org/doi/10.1145/3627703.3629575),
 [Serverless in the Wild](https://www.usenix.org/system/files/atc20-shahrad.pdf)
 
-MIT. Found a hole? [SECURITY.md](SECURITY.md)
+MIT.
