@@ -1,7 +1,8 @@
 """Test fixtures.
 
 Database tests run against a real PostgreSQL. Set PB_TEST_DATABASE_URL to use an
-existing server (the database will be wiped!). Otherwise an embedded server is
+existing server. The database gets wiped, so it must be empty or one the tests have
+used before; anything else is refused (see tests/dbguard.py). Otherwise an embedded server is
 started with the `pgserver` package. If neither is available, DB tests are skipped.
 """
 
@@ -17,12 +18,18 @@ from polybit.config import Settings
 from polybit.db import create_pool, migrate
 from polybit.economy import Economy
 from polybit.money import pb
+from tests import dbguard
 
 
 @pytest.fixture(scope="session")
 def database_url():
     url = os.environ.get("PB_TEST_DATABASE_URL")
     if url:
+        # Every test that wipes gets its URL here, so this is the one place to check.
+        try:
+            dbguard.claim(url)
+        except dbguard.NotOurs as exc:
+            pytest.exit(str(exc), returncode=3)
         yield url
         return
     try:

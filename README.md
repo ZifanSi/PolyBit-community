@@ -120,8 +120,8 @@ sh scripts/security/install-hooks.sh
 pytest
 ```
 
-Tests need a Postgres in `PB_TEST_DATABASE_URL` and they drop everything in it. Don't point it at
-anything you like.
+Tests need a Postgres in `PB_TEST_DATABASE_URL` and they wipe it between tests. Give them an empty
+database. If there's something in it they didn't put there, they refuse to run.
 
 Patches welcome. If it touches the ledger, bring a test that fails without it.
 
