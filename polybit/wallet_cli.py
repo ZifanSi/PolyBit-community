@@ -6,6 +6,8 @@ and no network. Only the printed `pb1.` token goes to Discord; the key file neve
     polybit wallet bind --user <discord id>     token for /setkey
     polybit wallet send --from <id> --to <id>=<amount> [--to ...] --nonce <n>
                                                 token for /submit (your next nonce is on /getbalance)
+    polybit wallet hold --from <id> --amount <amount> --for <ref> --nonce <n>
+                                                pay into escrow for one purchase; the seller gives you <ref>
 """
 
 from __future__ import annotations
@@ -57,6 +59,12 @@ def _parser() -> argparse.ArgumentParser:
     send.add_argument("--fee", type=_amount, default=0, help="fee you agree to pay (default 0)")
     send.add_argument("--memo")
     send.add_argument("--expires", type=int, default=60, metavar="MINUTES", help="0 = never (default 60)")
+    hold = sub.add_parser("hold", help="sign an escrow payment for one purchase")
+    hold.add_argument("--from", dest="sender", type=int, required=True, help="your Discord user id")
+    hold.add_argument("--amount", type=_amount, required=True)
+    hold.add_argument("--for", dest="ref", required=True, help="what it pays for, as the seller gave it")
+    hold.add_argument("--nonce", type=int, required=True, help="your next nonce, from /getbalance")
+    hold.add_argument("--expires", type=int, default=60, metavar="MINUTES", help="0 = never (default 60)")
     return parser
 
 
@@ -82,8 +90,16 @@ def main(argv: list[str] | None = None) -> int:
             print(signing.sign(key, payload))
             return 0
 
-        memo = " ".join(args.memo.split()) if args.memo else None
         expires = int(time.time()) + args.expires * 60 if args.expires > 0 else None
+        if args.command == "hold":
+            payload = signing.hold_payload(
+                chain=args.chain, sender_id=args.sender, amount=args.amount, ref=args.ref,
+                nonce=args.nonce, expires_at=expires,
+            )
+            print(f"Signing: {format_amount(args.amount)} into escrow for {args.ref}", file=sys.stderr)
+            print(signing.sign(key, payload))
+            return 0
+        memo = " ".join(args.memo.split()) if args.memo else None
         payload = signing.transfer_payload(
             chain=args.chain, sender_id=args.sender, payouts=args.to, nonce=args.nonce,
             fee=args.fee, memo=memo, expires_at=expires,

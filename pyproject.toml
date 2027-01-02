@@ -36,7 +36,7 @@ polybit = "polybit.__main__:main"
 include = ["polybit*"]
 
 [tool.setuptools.package-data]
-polybit = ["migrations/*.sql"]
+polybit = ["migrations/*.sql", "contrib/compute/migrations/*.sql"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

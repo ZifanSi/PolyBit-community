@@ -6,7 +6,7 @@ those entries are hashed and sealed into blocks like any other. From those, chec
 
 * every signed entry's signature is valid for its stored bytes;
 * a bind is signed by the key it binds, for the wallet that sent it, once per wallet;
-* a signed transfer's legs are exactly what was signed, by the sender's bound key,
+* a signed transfer's or escrow payment's legs are exactly what was signed, by the sender's bound key,
   under the idempotency key `tx:<sender>:<nonce>` (so it can't be applied twice);
 * after a wallet's bind, every debit from it is signed by its key;
 * the users table agrees with the binds.
@@ -42,8 +42,12 @@ def _legs(row: asyncpg.Record) -> Counter:
     return legs
 
 
-def expected_legs(tx: signing.Transfer) -> Counter:
+def expected_legs(tx: signing.Transfer | signing.Hold) -> Counter:
     legs: Counter = Counter()
+    if isinstance(tx, signing.Hold):
+        legs[("user", tx.sender_id)] -= tx.amount
+        legs[("system", "escrow")] += tx.amount
+        return legs
     legs[("user", tx.sender_id)] -= sum(a for _, a in tx.payouts) + tx.fee
     for uid, amount in tx.payouts:
         legs[("user", uid)] += amount
@@ -80,8 +84,12 @@ def _check(row: asyncpg.Record, binds: dict[int, tuple[int, bytes]]) -> str | No
                 return f"Journal {jid} binds a second key to wallet {user_id}."
             binds[user_id] = (jid, pubkey)
             return None
-        if row["kind"] == "transfer":
-            tx = signing.parse_transfer(signed, chain=chain, now=0)
+        if row["kind"] in ("transfer", "escrow-hold"):
+            tx: signing.Transfer | signing.Hold
+            if row["kind"] == "transfer":
+                tx = signing.parse_transfer(signed, chain=chain, now=0)
+            else:
+                tx = signing.parse_hold(signed, chain=chain, now=0)
             bound = binds.get(tx.sender_id)
             if bound is None or bound[1] != signer:
                 return f"Journal {jid} is signed by a key that isn't bound to wallet {tx.sender_id}."

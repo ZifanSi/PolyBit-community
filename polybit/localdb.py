@@ -101,6 +101,7 @@ class Cluster:
         self.data = root / "db"
         self.log = root / "db.log"
         self.password_file = root / "db.password"
+        self.fixed_port: int | None = None
 
     def _ctl(self, *args: str) -> int:
         """pg_ctl with its output thrown away: the server inherits those handles, and
@@ -137,7 +138,7 @@ class Cluster:
         if self.running():
             return False
         # Long wait: after a power cut the server replays its log first.
-        code = self._ctl("start", "-w", "-t", "180", "-l", str(self.log), "-o", f"-p {_free_port()}")
+        code = self._ctl("start", "-w", "-t", "180", "-l", str(self.log), "-o", f"-p {self.fixed_port or _free_port()}")
         if code != 0:
             raise LocalDbError(f"the local database didn't start, see {self.log}")
         return True

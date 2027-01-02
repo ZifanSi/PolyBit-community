@@ -12,6 +12,7 @@
     polybit blocks new-key    make a key for PB_BLOCK_KEY (offline)
     polybit follow    keep your own checked copy of a node's block headers (see polybit/light.py)
     polybit check     check a receipt from /receipt without the node
+    polybit rig       run jobs for other members (see polybit/contrib/compute)
     polybit wallet    offline self-custody wallet (see polybit/wallet_cli.py)
 """
 
@@ -181,6 +182,10 @@ def main(argv: list[str] | None = None) -> int:
         from polybit.wallet_cli import main as wallet_main
 
         return wallet_main(argv[1:])
+    if argv[:1] == ["rig"]:
+        from polybit.contrib.compute.rig import main as rig_main
+
+        return rig_main(argv[1:])
     if argv[:1] in (["follow"], ["check"]):  # offline from us too
         from polybit.light_cli import main as light_main
 
@@ -193,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         return _setup()
     parser = argparse.ArgumentParser(
         prog="polybit", description="PolyBit: Discord-native PB currency",
-        epilog="also: setup, wallet, follow, check, blocks new-key, anchors new-key",
+        epilog="also: setup, wallet, rig, follow, check, blocks new-key, anchors new-key",
     )
     parser.add_argument(
         "command", nargs="?", default="run",

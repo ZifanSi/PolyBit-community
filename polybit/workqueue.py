@@ -28,6 +28,8 @@ Scheduling, per queue and lane:
 * a worker never takes more than its capacity (`size` is how much of it an item needs);
 * the oldest item that fits a worker's full capacity but not what's free right now
   holds that worker, so big items can't starve behind a stream of small ones;
+* items in one `group` go to different parties (`party` is who a worker belongs to), for
+  running the same job several times and comparing the answers;
 * fair share: an owner can hold at most `max_leased_per_owner` of leased size at
   once, and queue at most `max_queued_per_owner` items.
 
@@ -79,6 +81,8 @@ class WorkItem:
     finished_at: datetime | None
     result: dict[str, Any] | None
     idempotency_key: str | None = None
+    group: int | None = None
+    party: int | None = None
 
 
 def _item(row: asyncpg.Record) -> WorkItem:
@@ -100,6 +104,8 @@ def _item(row: asyncpg.Record) -> WorkItem:
         finished_at=row["finished_at"],
         result=None if row["result"] is None else json.loads(row["result"]),
         idempotency_key=row["idempotency_key"],
+        group=row["group_id"],
+        party=row["party"],
     )
 
 
@@ -183,6 +189,7 @@ class WorkQueue:
         *,
         lane: str = "",
         size: int = 1,
+        group: int | None = None,
         idempotency_key: str | None = None,
     ) -> WorkItem:
         """Queue an item. Runs in the caller's transaction, so a charge for it can commit with it.
@@ -213,11 +220,11 @@ class WorkQueue:
                 )
         row = await conn.fetchrow(
             """
-            INSERT INTO work_items (queue, lane, owner_id, size, payload, max_attempts, idempotency_key)
-            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+            INSERT INTO work_items (queue, lane, owner_id, size, payload, max_attempts, idempotency_key, group_id)
+            VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
             RETURNING *
             """,
-            self.name, lane, owner_id, size, body, self.max_attempts, idempotency_key,
+            self.name, lane, owner_id, size, body, self.max_attempts, idempotency_key, group,
         )
         return _item(row)
 
@@ -231,6 +238,7 @@ class WorkQueue:
         *,
         lane: str = "",
         exclude_owner: int | None = None,
+        party: int | None = None,
         accept: bool = True,
     ) -> list[WorkItem]:
         """A worker checking in: renew the leases of what it is `running`, hand it new items
@@ -239,7 +247,7 @@ class WorkQueue:
         its own it leaves out of `running` runs out of lease and goes back to the queue."""
         await self.renew(worker, running)
         if accept:
-            await self.claim(worker, capacity, lane=lane, exclude_owner=exclude_owner)
+            await self.claim(worker, capacity, lane=lane, exclude_owner=exclude_owner, party=party)
         return await self.leased(worker)
 
     async def renew(self, worker: str, item_ids: Sequence[int]) -> int:
@@ -261,7 +269,8 @@ class WorkQueue:
         return int(status.split()[-1])
 
     async def claim(
-        self, worker: str, capacity: int, *, lane: str = "", exclude_owner: int | None = None
+        self, worker: str, capacity: int, *, lane: str = "", exclude_owner: int | None = None,
+        party: int | None = None,
     ) -> list[WorkItem]:
         """Lease the worker new items until its capacity is used. Returns the new ones."""
         worker, lane = _worker_id(worker), _lane(lane)
@@ -270,20 +279,23 @@ class WorkQueue:
         claimed: list[WorkItem] = []
         async with self.pool.acquire() as conn:
             for _ in range(capacity):  # each item uses at least 1
-                item = await self._claim_one(conn, worker, capacity, lane, exclude_owner)
+                item = await self._claim_one(conn, worker, capacity, lane, exclude_owner, party)
                 if item is None:
                     break
                 claimed.append(item)
         return claimed
 
     async def _claim_one(
-        self, conn: asyncpg.Connection, worker: str, capacity: int, lane: str, exclude_owner: int | None
+        self, conn: asyncpg.Connection, worker: str, capacity: int, lane: str, exclude_owner: int | None,
+        party: int | None,
     ) -> WorkItem | None:
-        # One item per transaction, locks always worker -> item -> owner: two workers
+        # One item per transaction, locks always worker -> party -> item -> owner: two workers
         # claiming at once can't deadlock, and SKIP LOCKED keeps them off each other's item.
         cap = self.max_leased_per_owner
         async with conn.transaction():
             await self._lock(conn, "worker", worker)
+            if party is not None:  # two machines of one party must not take two items of one group
+                await self._lock(conn, "party", party)
             busy = await conn.fetchval(
                 "SELECT COALESCE(SUM(size), 0) FROM work_items WHERE queue = $1 AND worker = $2 AND status = 'leased'",
                 self.name, worker,
@@ -299,11 +311,14 @@ class WorkQueue:
                   AND ($5::int IS NULL OR i.size + (
                         SELECT COALESCE(SUM(o.size), 0) FROM work_items o
                         WHERE o.queue = i.queue AND o.owner_id = i.owner_id AND o.status = 'leased') <= $5)
+                  AND (i.group_id IS NULL OR $6::bigint IS NULL OR NOT EXISTS (
+                        SELECT 1 FROM work_items g
+                        WHERE g.queue = i.queue AND g.group_id = i.group_id AND g.party = $6 AND g.id <> i.id))
                 ORDER BY i.id
                 LIMIT 1
                 FOR UPDATE OF i SKIP LOCKED
                 """,
-                self.name, lane, capacity, exclude_owner, cap,
+                self.name, lane, capacity, exclude_owner, cap, party,
             )
             # The oldest item that fits this worker needs more than is free: hold the worker
             # for it rather than backfill smaller ones, so it can't starve.
@@ -324,11 +339,11 @@ class WorkQueue:
                 """
                 UPDATE work_items
                 SET status = 'leased', worker = $2, started_at = now(), attempts = attempts + 1,
-                    lease_until = now() + make_interval(secs => $3)
+                    lease_until = now() + make_interval(secs => $3), party = $4
                 WHERE id = $1
                 RETURNING *
                 """,
-                row["id"], worker, self.lease_seconds,
+                row["id"], worker, self.lease_seconds, party,
             )
         return _item(leased)
 
@@ -435,7 +450,7 @@ class WorkQueue:
                     else:
                         await conn.execute(
                             """
-                            UPDATE work_items SET status = 'queued', worker = NULL, started_at = NULL,
+                            UPDATE work_items SET status = 'queued', worker = NULL, party = NULL, started_at = NULL,
                                                   lease_until = NULL, queued_at = now()
                             WHERE id = $1
                             """,
@@ -452,6 +467,12 @@ class WorkQueue:
         if row is None:
             raise NotFound(f"Item #{item_id} not found.")
         return _item(row)
+
+    async def group(self, conn: asyncpg.Connection, group: int, *, lock: bool = False) -> list[WorkItem]:
+        """All items of a group, in the caller's transaction. `lock` keeps them as they are until it ends."""
+        query = "SELECT * FROM work_items WHERE queue = $1 AND group_id = $2 ORDER BY id"
+        rows = await conn.fetch(query + " FOR UPDATE" if lock else query, self.name, group)
+        return [_item(r) for r in rows]
 
     async def items(self, owner_id: int, *, limit: int = 10) -> list[WorkItem]:
         async with self.pool.acquire() as conn:

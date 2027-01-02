@@ -522,35 +522,47 @@ class Economy:
         key = f"tx:{tx.sender_id}:{tx.nonce}"
 
         async with self.pool.acquire() as conn, conn.transaction():
-            # Check the signature before touching anything else: a bad token writes nothing.
-            row = await conn.fetchrow(
-                "SELECT frozen, pubkey, nonce FROM users WHERE discord_id = $1 FOR UPDATE", tx.sender_id
-            )
-            if row is None or row["pubkey"] is None:
-                raise signing.SignatureError("The sender's wallet has no key. Bind one with /setkey first.")
-            pubkey = bytes(row["pubkey"])
-            if not signing.verify(pubkey, signed.raw, signed.signature):
-                raise signing.SignatureError("Signature doesn't match the sender's key.")
+            pubkey, done = await self._authorize(conn, signed, tx.sender_id, tx.nonce)
             wallets = await self._wallets(conn, tx.sender_id, tx.payouts)
-            nonce = row["nonce"]
-            if tx.nonce <= nonce:
-                done = await conn.fetchrow("SELECT id, signature FROM journal WHERE idempotency_key = $1", key)
-                if done is not None and bytes(done["signature"]) == signed.signature:
-                    balance = await conn.fetchval(
-                        "SELECT balance FROM accounts WHERE id = $1", wallets[tx.sender_id]
-                    )
-                    return tx, PayResult(done["id"], total, tx.fee, balance, replayed=True)
-                raise InvalidTransfer(f"Nonce {tx.nonce} is already used. The next one is {nonce + 1}.")
-            if tx.nonce != nonce + 1:
-                raise InvalidTransfer(f"Nonce {tx.nonce} is too high. The next one is {nonce + 1}.")
-            if row["frozen"]:
-                raise AccountFrozen()
+            if done is not None:
+                balance = await conn.fetchval(
+                    "SELECT balance FROM accounts WHERE id = $1", wallets[tx.sender_id]
+                )
+                return tx, PayResult(done, total, tx.fee, balance, replayed=True)
             result = await self._post_transfer(
                 conn, wallets, tx.sender_id, tx.payouts, total, tx.fee,
                 memo=tx.memo, guild_id=guild_id, idempotency_key=key, signed=(pubkey, signed),
             )
-            await conn.execute("UPDATE users SET nonce = $2 WHERE discord_id = $1", tx.sender_id, tx.nonce)
         return tx, result
+
+    async def _authorize(
+        self, conn: asyncpg.Connection, signed: signing.Signed, sender_id: int, nonce: int
+    ) -> tuple[bytes, int | None]:
+        """Check a signed spend and use up its nonce. Returns the sender's key, and the entry
+        this exact message already made if it's a repeat. The rest of the spend must be in the
+        same transaction. Runs before any other write, so a bad signature writes nothing."""
+        row = await conn.fetchrow(
+            "SELECT frozen, pubkey, nonce FROM users WHERE discord_id = $1 FOR UPDATE", sender_id
+        )
+        if row is None or row["pubkey"] is None:
+            raise signing.SignatureError("The sender's wallet has no key. Bind one with /setkey first.")
+        pubkey = bytes(row["pubkey"])
+        if not signing.verify(pubkey, signed.raw, signed.signature):
+            raise signing.SignatureError("Signature doesn't match the sender's key.")
+        expected = row["nonce"] + 1
+        if nonce < expected:
+            done = await conn.fetchrow(
+                "SELECT id, signature FROM journal WHERE idempotency_key = $1", f"tx:{sender_id}:{nonce}"
+            )
+            if done is not None and bytes(done["signature"]) == signed.signature:
+                return pubkey, done["id"]
+            raise InvalidTransfer(f"Nonce {nonce} is already used. The next one is {expected}.")
+        if nonce != expected:
+            raise InvalidTransfer(f"Nonce {nonce} is too high. The next one is {expected}.")
+        if row["frozen"]:
+            raise AccountFrozen()
+        await conn.execute("UPDATE users SET nonce = $2 WHERE discord_id = $1", sender_id, nonce)
+        return pubkey, None
 
     async def claim_daily(self, user_id: int, *, guild_id: int | None = None) -> DailyResult:
         s = self.settings
@@ -698,6 +710,57 @@ class Economy:
             actor_id=user_id,
             idempotency_key=idempotency_key,
         )
+        return result.journal_id
+
+    async def hold_signed(
+        self, conn: asyncpg.Connection, token: str, *, amount: int, ref: str, memo: str | None = None
+    ) -> tuple[int, int]:
+        """`hold` for a wallet that keeps its own key. The owner signed this amount for this
+        `ref` and nothing else, so the payment can't be pointed at another purchase.
+        Returns (payer, journal id). The same message again returns the same id, charged once."""
+        signed = signing.decode(token)
+        hold = signing.parse_hold(signed, chain=self.settings.chain_id)
+        if hold.ref != ref:
+            raise InvalidTransfer("That payment was signed for something else.")
+        if hold.amount != amount:
+            raise InvalidTransfer(f"This costs {format_amount(amount)}, you signed {format_amount(hold.amount)}.")
+        _validate_amount(amount)
+        pubkey, done = await self._authorize(conn, signed, hold.sender_id, hold.nonce)
+        if done is not None:
+            return hold.sender_id, done
+        wallet = await self.ensure_wallet(conn, hold.sender_id)
+        escrow = await self.system_account(conn, ledger.SYSTEM_ESCROW)
+        result = await ledger.post(
+            conn,
+            kind="escrow-hold",
+            legs=[(wallet, -amount), (escrow, amount)],
+            memo=_clean_memo(memo),
+            actor_id=hold.sender_id,
+            idempotency_key=f"tx:{hold.sender_id}:{hold.nonce}",
+            signer=pubkey,
+            signature=signed.signature,
+            payload=signed.text,
+        )
+        return hold.sender_id, result.journal_id
+
+    async def release_many(
+        self,
+        conn: asyncpg.Connection,
+        payouts: Sequence[tuple[int, int]],
+        *,
+        kind: str = "escrow-release",
+        memo: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> int:
+        """Split PB out of escrow between several users in ONE entry. Calling `release` in a
+        loop would lock wallets in whatever order the loop runs, and can deadlock with transfers."""
+        for _, amount in payouts:
+            _validate_amount(amount)
+        escrow = await self.system_account(conn, ledger.SYSTEM_ESCROW)
+        wallets = {uid: await self.ensure_wallet(conn, uid) for uid in sorted({uid for uid, _ in payouts})}
+        legs = [(wallets[uid], amount) for uid, amount in payouts]
+        legs.append((escrow, -sum(amount for _, amount in payouts)))
+        result = await ledger.post(conn, kind=kind, legs=legs, memo=_clean_memo(memo), idempotency_key=idempotency_key)
         return result.journal_id
 
     async def release(

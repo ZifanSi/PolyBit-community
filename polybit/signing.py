@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ DOMAIN = b"polybit signed message v1\n"
 MAX_TOKEN = 4000
 MAX_RECIPIENTS = 10
 MEMO_MAX = 200
+REF_RE = re.compile(r"^[a-z0-9:._-]{1,100}\Z")
 
 
 class SignatureError(PolyBitError):
@@ -99,6 +101,16 @@ def transfer_payload(
         "nonce": nonce,
         "memo": memo,
         "exp": expires_at,
+    }
+
+
+def hold_payload(
+    *, chain: str, sender_id: int, amount: int, ref: str, nonce: int, expires_at: int | None = None
+) -> dict[str, Any]:
+    """Pay into escrow for one thing only. `ref` names it, and comes from whoever sells it."""
+    return {
+        "v": 1, "type": "hold", "chain": chain, "from": sender_id, "amount": amount, "ref": ref,
+        "nonce": nonce, "exp": expires_at,
     }
 
 
@@ -181,6 +193,37 @@ def check_bind(signed: Signed, *, chain: str) -> tuple[int, bytes]:
     return _int(p["user"], minimum=1), pubkey
 
 
+def _expiry(value: Any, now: float | None) -> int | None:
+    expires_at = None if value is None else _int(value)
+    if expires_at is not None and (now if now is not None else time.time()) > expires_at:
+        raise SignatureError("That signed message has expired. Sign a new one.")
+    return expires_at
+
+
+@dataclass(frozen=True)
+class Hold:
+    sender_id: int
+    amount: int
+    ref: str
+    nonce: int
+    expires_at: int | None
+
+
+def parse_hold(signed: Signed, *, chain: str, now: float | None = None) -> Hold:
+    """Check a hold's fields (not its signature: that needs the sender's key)."""
+    p = signed.payload
+    if set(p) != {"v", "type", "chain", "from", "amount", "ref", "nonce", "exp"} or p["v"] != 1 or p["type"] != "hold":
+        raise SignatureError("That isn't an escrow payment.")
+    if p["chain"] != chain:
+        raise SignatureError("That payment was signed for a different PolyBit network.")
+    if not isinstance(p["ref"], str) or not REF_RE.match(p["ref"]):
+        raise SignatureError("That payment doesn't say what it's for.")
+    return Hold(
+        sender_id=_int(p["from"], minimum=1), amount=_int(p["amount"], minimum=1), ref=p["ref"],
+        nonce=_int(p["nonce"], minimum=1), expires_at=_expiry(p["exp"], now),
+    )
+
+
 @dataclass(frozen=True)
 class Transfer:
     sender_id: int
@@ -211,9 +254,7 @@ def parse_transfer(signed: Signed, *, chain: str, now: float | None = None) -> T
     if memo is not None and (not isinstance(memo, str) or not memo or len(memo) > MEMO_MAX
                              or " ".join(memo.split()) != memo):
         raise SignatureError("That transfer's memo isn't allowed (trim it, max 200 characters).")
-    expires_at = None if p["exp"] is None else _int(p["exp"])
-    if expires_at is not None and (now if now is not None else time.time()) > expires_at:
-        raise SignatureError("That transfer has expired. Sign a new one.")
+    expires_at = _expiry(p["exp"], now)
     return Transfer(
         sender_id=_int(p["from"], minimum=1),
         payouts=payouts,
