@@ -13,7 +13,8 @@
 PB is a coin you mine with a GPU and spend on a bigger GPU. It lives in Discord, because
 that's where everyone already was.
 
-This repo is the bot and the chain under it. The GPU market plugs in as an extension.
+This repo is the bot, the chain under it, and a small compute market. Our GPU pricing lives in a
+separate extension.
 
 PB isn't worth money and there's no token sale. If someone is selling you PB, it's not us.
 
@@ -80,7 +81,8 @@ To prove a single payment, get the file from `/receipt` and run `polybit check r
 No node needed.
 
 If you're the operator: `polybit audit` rechecks the db, `polybit anchors` rechecks Base.
-For followers, set `PB_API_PORT` and put `/chain/` behind https. Only `/chain/`, `/metrics` is yours.
+For followers, set `PB_API_PORT` and put `/chain/` behind https (and `/rigs/`, if you rent compute).
+Not `/metrics`, that's yours.
 
 ## Wallets
 
@@ -96,6 +98,26 @@ polybit wallet send --from <id> --to <id>=2.5 --nonce 1    # paste into /submit
 
 After `/setkey` nobody can spend from that wallet without your signature, admins included.
 There's no undo and no recovery. Lose the key, lose the coins. Back it up first.
+
+## Renting compute
+
+Off by default. Turn it on with `PB_EXTENSIONS=polybit.contrib.compute` and set `PB_API_PORT`.
+
+`/rent run primes start=2 end=1000000` holds your PB and sends the job to three machines owned by
+three different people. At least two have to give the same answer or you get your money back. Whoever
+got it wrong isn't paid.
+
+To earn with your own box:
+
+```sh
+polybit rig keygen                                   # paste the public key into /rig add
+polybit rig run --url https://node.example --id 1
+```
+
+Rigs run a fixed list of tasks, never code somebody sent them. It ships with two CPU ones. A GPU task
+is a function in `tasks.py` that gives the same answer on every card.
+
+Works from a self-custody wallet too, it gives you something to sign.
 
 ## Extensions
 
@@ -122,6 +144,10 @@ pytest
 
 Tests need a Postgres in `PB_TEST_DATABASE_URL` and they wipe it between tests. Give them an empty
 database. If there's something in it they didn't put there, they refuse to run.
+
+`python scripts/bench.py` loads the ledger, kills Postgres halfway, and checks nobody lost money. About
+2,400 payments a second on my desktop. Why things are the way they are is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
 
 Patches welcome. If it touches the ledger, bring a test that fails without it.
 
